@@ -28,7 +28,15 @@
     terminalPaste
   } from '$lib/ipc/commands';
   import { shouldFadeTop } from './terminalFade';
-  import { chunkBytes, closesEndedTab, isCopyShortcut, layoutFallback } from './terminalInput';
+  import {
+    chunkBytes,
+    closesEndedTab,
+    getPrimarySelection,
+    isCopyShortcut,
+    isMiddleClickPaste,
+    layoutFallback,
+    recordPrimarySelection
+  } from './terminalInput';
   import { isMac } from '$lib/platform';
   import type { TerminalBytes } from '$lib/bindings';
 
@@ -123,6 +131,16 @@
     });
   }
 
+  function handleMouseDown(e: MouseEvent): void {
+    if (!term || ended() || !keyboardFree()) return;
+    const mouseTracking = term.modes.mouseTrackingMode !== 'none';
+    if (!isMiddleClickPaste(e, isMac, mouseTracking)) return;
+    e.preventDefault();
+    term.focus();
+    const text = term.getSelection() || getPrimarySelection();
+    if (text) term.paste(text);
+  }
+
   onMount(() => {
     void (async () => {
       const [{ Terminal }, { FitAddon }] = await Promise.all([
@@ -141,6 +159,12 @@
       term.loadAddon(fitAddon);
       term.open(container);
       term.onScroll(syncScrolled);
+      if (isMac) {
+        term.onSelectionChange(() => {
+          const sel = term?.getSelection();
+          if (sel) recordPrimarySelection(sel);
+        });
+      }
 
       // The #1 theme-regression guard (§5.1): push the matching xterm theme to this
       // terminal — including already-open ones — whenever the store flips. Its
@@ -229,6 +253,7 @@
       term.onData((data) => sendInput(ENCODER.encode(data)));
       term.onBinary((data) => sendInput(Uint8Array.from(data, (ch) => ch.charCodeAt(0) & 0xff)));
 
+      container.addEventListener('mousedown', handleMouseDown, { capture: true });
       resizeObserver = new ResizeObserver(() => scheduleFit());
       resizeObserver.observe(container);
 
@@ -245,6 +270,7 @@
   onDestroy(() => {
     destroyed = true;
     themeUnsub?.();
+    container?.removeEventListener('mousedown', handleMouseDown, { capture: true });
     resizeObserver?.disconnect();
     // Idempotent: a remote-exit teardown already dropped this id backend-side (§3.4).
     if (termId != null) void terminalClose(termId).catch(() => {});
