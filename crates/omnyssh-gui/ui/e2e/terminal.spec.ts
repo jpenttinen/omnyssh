@@ -433,4 +433,52 @@ test.describe('on macOS', () => {
     await page.keyboard.press('Control+Shift+C');
     expect(await copied(page)).toEqual([]);
   });
+
+  test('middle-click pastes selected text into the terminal, respecting mouse reporting and session end', async ({
+    page
+  }) => {
+    await bootWithClipboard(page);
+    const promptBytes = Array.from(new TextEncoder().encode('omnyssh-ready>'));
+    const box = (await page.locator('.xterm-rows').boundingBox())!;
+    const cx = box.x + 20;
+    const cy = box.y + 10;
+
+    // Nothing selected yet: middle-click writes nothing.
+    await page.mouse.click(cx, cy, { button: 'middle' });
+    expect(await writes(page)).toEqual([]);
+
+    // Select the prompt, then middle-click: pastes the selected text without touching the clipboard.
+    await selectPrompt(page);
+    await page.mouse.click(cx, cy, { button: 'middle' });
+    await expect.poll(() => writes(page)).toEqual([promptBytes]);
+    await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+    expect(await copied(page)).toEqual([]);
+
+    // Clearing the visual highlight still keeps the last selection available for middle-click.
+    await page.mouse.click(cx, cy, { button: 'left' });
+    await page.mouse.click(cx, cy, { button: 'middle' });
+    await expect.poll(() => writes(page)).toEqual([promptBytes, promptBytes]);
+
+    // Mouse-reporting app (e.g. vim, tmux): bare middle-click goes to the app, not paste.
+    await sendOutput(page, 1, '\x1b[?1000h');
+    const beforeTracking = (await writes(page)).length;
+    await page.mouse.click(cx, cy, { button: 'middle' });
+    const afterBare = await writes(page);
+    expect(afterBare.slice(beforeTracking)).not.toContainEqual(promptBytes);
+
+    // Shift+middle-click bypasses mouse reporting and pastes the selected text.
+    await page.keyboard.down('Shift');
+    await page.mouse.click(cx, cy, { button: 'middle' });
+    await page.keyboard.up('Shift');
+    await expect
+      .poll(async () => (await writes(page)).at(-1))
+      .toEqual(promptBytes);
+
+    // Ended session: middle-click does not paste.
+    const countBeforeEnd = (await writes(page)).length;
+    await sendOutput(page, 1, END_LINE);
+    await fireExited(page, 1, true);
+    await page.mouse.click(cx, cy, { button: 'middle' });
+    expect((await writes(page)).length).toBe(countBeforeEnd);
+  });
 });

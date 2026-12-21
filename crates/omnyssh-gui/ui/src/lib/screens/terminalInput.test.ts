@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   chunkBytes,
+  clearPrimarySelection,
   closesEndedTab,
+  getPrimarySelection,
   INPUT_CHUNK,
   isCopyShortcut,
+  isMiddleClickPaste,
   layoutFallback,
-  type KeyPress
+  recordPrimarySelection,
+  type KeyPress,
+  type MousePress
 } from './terminalInput';
 
 const seq = (n: number) => new Uint8Array(Array.from({ length: n }, (_, i) => i & 0xff));
@@ -143,6 +148,62 @@ describe('layoutFallback — Ctrl chords under a non-Latin layout on WebKitGTK',
     expect(layoutFallback(cyrillic('KeyC', { type: 'keyup' }))).toBeNull();
     expect(layoutFallback(cyrillic('KeyC', { isComposing: true }))).toBeNull();
     expect(layoutFallback(cyrillic('Digit1'))).toBeNull();
+  });
+});
+
+describe('isMiddleClickPaste — middle-click pastes on macOS', () => {
+  const click = (over: Partial<MousePress> = {}): MousePress => ({
+    type: 'mousedown',
+    button: 1,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    metaKey: false,
+    ...over
+  });
+
+  it('pastes on a bare middle-click on macOS when mouse tracking is off', () => {
+    expect(isMiddleClickPaste(click(), true, false)).toBe(true);
+    expect(isMiddleClickPaste(click({ shiftKey: true }), true, false)).toBe(true);
+  });
+
+  it('leaves middle-click to mouse-reporting apps unless Shift bypasses tracking', () => {
+    expect(isMiddleClickPaste(click(), true, true)).toBe(false);
+    expect(isMiddleClickPaste(click({ shiftKey: true }), true, true)).toBe(true);
+  });
+
+  it('does nothing off macOS, where Linux already pastes the primary selection natively', () => {
+    expect(isMiddleClickPaste(click(), false, false)).toBe(false);
+    expect(isMiddleClickPaste(click({ shiftKey: true }), false, true)).toBe(false);
+  });
+
+  it('ignores other buttons, event types, and Ctrl/Alt/Meta modifiers', () => {
+    expect(isMiddleClickPaste(click({ button: 0 }), true, false)).toBe(false);
+    expect(isMiddleClickPaste(click({ button: 2 }), true, false)).toBe(false);
+    expect(isMiddleClickPaste(click({ type: 'mouseup' }), true, false)).toBe(false);
+    expect(isMiddleClickPaste(click({ ctrlKey: true }), true, false)).toBe(false);
+    expect(isMiddleClickPaste(click({ altKey: true }), true, false)).toBe(false);
+    expect(isMiddleClickPaste(click({ metaKey: true }), true, false)).toBe(false);
+  });
+});
+
+describe('primarySelection — X11-style selection buffer for macOS middle-click paste', () => {
+  it('keeps the most recent non-empty selection even after clearing the highlight', () => {
+    clearPrimarySelection();
+    expect(getPrimarySelection()).toBe('');
+
+    recordPrimarySelection('first');
+    expect(getPrimarySelection()).toBe('first');
+
+    // Deselecting fires onSelectionChange with an empty string; the buffer persists.
+    recordPrimarySelection('');
+    expect(getPrimarySelection()).toBe('first');
+
+    recordPrimarySelection('second');
+    expect(getPrimarySelection()).toBe('second');
+
+    clearPrimarySelection();
+    expect(getPrimarySelection()).toBe('');
   });
 });
 

@@ -74,6 +74,44 @@ export function layoutFallback(e: KeyPress): LayoutFallback {
   return punctuation ? { kind: 'control', data: punctuation } : null;
 }
 
+/** The fields of a mouse event middle-click paste reads, so tests can pass plain objects. */
+export type MousePress = Pick<
+  MouseEvent,
+  'type' | 'button' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'
+>;
+
+/** Middle-click paste in the terminal on macOS, where WKWebView has no native
+ *  middle-click paste (WebKitGTK pastes the primary selection itself on Linux).
+ *  Leaves middle-clicks to mouse-reporting apps (vim, tmux, htop) unless Shift
+ *  bypasses tracking, matching xterm's own convention. */
+export function isMiddleClickPaste(
+  e: MousePress,
+  mac: boolean,
+  mouseTracking: boolean
+): boolean {
+  if (!mac || e.type !== 'mousedown' || e.button !== 1) return false;
+  if (e.ctrlKey || e.altKey || e.metaKey) return false;
+  if (mouseTracking && !e.shiftKey) return false;
+  return true;
+}
+
+// X11-style primary selection buffer for macOS middle-click paste, shared across
+// terminal tabs. Keeps the most recent non-empty selection even after the highlight
+// is cleared, without touching the system clipboard.
+let primarySelection = '';
+
+export function recordPrimarySelection(text: string): void {
+  if (text.length > 0) primarySelection = text;
+}
+
+export function getPrimarySelection(): string {
+  return primarySelection;
+}
+
+export function clearPrimarySelection(): void {
+  primarySelection = '';
+}
+
 /** Split `data` into <=`size` slices, in order. Empty input yields nothing; input at or
  *  below the cap yields a single slice (the ordinary keystroke path). */
 export function chunkBytes(data: Uint8Array, size: number = INPUT_CHUNK): Uint8Array[] {
